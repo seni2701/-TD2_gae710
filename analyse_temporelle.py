@@ -1,0 +1,195 @@
+import rasterio
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import geopandas as gpd
+from shapely.geometry import Point
+
+# Fonction pour charger une image
+def charger_image(chemin):
+    with rasterio.open(chemin) as src:
+        bandes = []
+        for i in range(1, src.count + 1):
+            bande = src.read(i)
+            bandes.append(bande)
+        return np.stack(bandes, axis=0), src.meta, src.transform
+
+# Fonction pour calculer NDVI
+def calculer_ndvi(rouge, nir):
+    ndvi = (nir - rouge) / (nir + rouge + 0.0001)
+    return ndvi
+
+# Fonction pour calculer NDWI
+def calculer_ndwi(nir, swir):
+    ndwi = (nir - swir) / (nir + swir + 0.0001)
+    return ndwi
+
+# Fonction pour calculer NDBI
+def calculer_ndbi(swir, nir):
+    ndbi = (swir - nir) / (swir + nir + 0.0001)
+    return ndbi
+
+# Liste des chemins des images
+filename = [
+    r'/home/snabraham6/#TD2_GMQ710_aut25/Landsat89_Sherbrooke_RGBNIRSWI_2021.tif',
+    r'/home/snabraham6/#TD2_GMQ710_aut25/Landsat89_Sherbrooke_RGBNIRSWI_2022.tif',
+    r'/home/snabraham6/#TD2_GMQ710_aut25/Landsat89_Sherbrooke_RGBNIRSWI_2023.tif',
+    r'/home/snabraham6/#TD2_GMQ710_aut25/Landsat89_Sherbrooke_RGBNIRSWI_2024.tif',
+    r'/home/snabraham6/#TD2_GMQ710_aut25/Landsat89_Sherbrooke_RGBNIRSWI_2025.tif'
+]
+
+annees = [2021, 2022, 2023, 2024, 2025]
+
+# Dictionnaires pour stocker les resultats
+resultats_ndvi = {}
+resultats_ndwi = {}
+resultats_ndbi = {}
+classes = {}
+
+print("Debut de l'analyse...")
+
+# Boucle sur chaque image
+for i in range(len(filename)):
+    annee = annees[i]
+    print(f"Traitement de l'annee {annee}")
+    
+    # Charger l'image
+    image, meta, transform = charger_image(filename[i])
+    
+    # Extraire les bandes
+    rouge = image[0].astype(float)
+    vert = image[1].astype(float)
+    bleu = image[2].astype(float)
+    nir = image[3].astype(float)
+    swir = image[4].astype(float)
+    
+    # Calculer les indices
+    ndvi = calculer_ndvi(rouge, nir)
+    ndwi = calculer_ndwi(nir, swir)
+    ndbi = calculer_ndbi(swir, nir)
+    
+    # Stocker les indices
+    resultats_ndvi[annee] = ndvi
+    resultats_ndwi[annee] = ndwi
+    resultats_ndbi[annee] = ndbi
+    
+    # Classification simple
+    vegetation = (ndvi > 0.3)
+    eau = (ndwi > 0.2)
+    bati = (ndbi > 0)
+    
+    classes[annee] = {
+        'vegetation': vegetation,
+        'eau': eau,
+        'bati': bati,
+        'meta': meta,
+        'transform': transform
+    }
+
+# Calcul des statistiques
+stats_data = []
+for annee in annees:
+    ndvi = resultats_ndvi[annee]
+    ndwi = resultats_ndwi[annee]
+    ndbi = resultats_ndbi[annee]
+    
+    stats_data.append({
+        'Annee': annee,
+        'NDVI_moyen': np.nanmean(ndvi),
+        'NDWI_moyen': np.nanmean(ndwi),
+        'NDBI_moyen': np.nanmean(ndbi),
+        'Surface_vegetation_km²': np.sum(classes[annee]['vegetation']) * 0.0009,
+        'Surface_eau_km²': np.sum(classes[annee]['eau']) * 0.0009,
+        'Surface_bati_km²': np.sum(classes[annee]['bati']) * 0.0009
+    })
+
+# Creation du DataFrame
+df_stats = pd.DataFrame(stats_data)
+print("\nStatistiques temporelles:")
+print(df_stats)
+
+# Sauvegarde des statistiques
+df_stats.to_csv(r'/home/snabraham6/#TD2_GMQ710_aut25/statistiques_temporelles.csv', index=False)
+
+# Creation des graphiques
+fig, axes = plt.subplots(2, 2, figsize=(12, 10))
+
+# Graphique NDVI
+axes[0, 0].plot(df_stats['Annee'], df_stats['NDVI_moyen'], marker='o')
+axes[0, 0].set_title('Evolution du NDVI')
+axes[0, 0].set_xlabel('Annee')
+axes[0, 0].set_ylabel('NDVI moyen')
+
+# Graphique NDWI
+axes[0, 1].plot(df_stats['Annee'], df_stats['NDWI_moyen'], marker='o', color='blue')
+axes[0, 1].set_title('Evolution du NDWI')
+axes[0, 1].set_xlabel('Annee')
+axes[0, 1].set_ylabel('NDWI moyen')
+
+# Graphique NDBI
+axes[1, 0].plot(df_stats['Annee'], df_stats['NDBI_moyen'], marker='o', color='red')
+axes[1, 0].set_title('Evolution du NDBI')
+axes[1, 0].set_xlabel('Annee')
+axes[1, 0].set_ylabel('NDBI moyen')
+
+# Graphique surfaces
+axes[1, 1].plot(df_stats['Annee'], df_stats['Surface_vegetation_km²'], marker='o', label='Vegetation')
+axes[1, 1].plot(df_stats['Annee'], df_stats['Surface_eau_km²'], marker='o', label='Eau')
+axes[1, 1].plot(df_stats['Annee'], df_stats['Surface_bati_km²'], marker='o', label='Bati')
+axes[1, 1].set_title('Evolution des surfaces')
+axes[1, 1].set_xlabel('Annee')
+axes[1, 1].set_ylabel('Surface (km²)')
+axes[1, 1].legend()
+
+plt.tight_layout()
+plt.savefig(r'/home/snabraham6/#TD2_GMQ710_aut25/graphiques_evolution.png', dpi=300)
+print("\nGraphiques sauvegardes")
+
+# Detection des changements
+print("\nDetection des changements...")
+points_changements = []
+
+# Comparer 2021 et 2025
+veg_2021 = classes[2021]['vegetation']
+veg_2025 = classes[2025]['vegetation']
+changement = veg_2021 != veg_2025
+
+# Echantillonner les points de changement
+hauteur, largeur = changement.shape
+transform = classes[2025]['transform']
+
+for y in range(0, hauteur, 50):
+    for x in range(0, largeur, 50):
+        if changement[y, x]:
+            lon, lat = transform * (x, y)
+            points_changements.append({
+                'geometry': Point(lon, lat),
+                'annee_changement': 2025,
+                'type': 'vegetation'
+            })
+
+# Creation du GeoDataFrame
+if len(points_changements) > 0:
+    gdf_changements = gpd.GeoDataFrame(points_changements, crs=classes[2025]['meta']['crs'])
+    gdf_changements.to_file(r'/home/snabraham6/#TD2_GMQ710_aut25/changements.shp')
+    print(f"Nombre de points de changement detectes: {len(points_changements)}")
+
+# Sauvegarde des cartes pour 2025
+print("\nSauvegarde des cartes 2025...")
+
+# Carte vegetation
+meta_2025 = classes[2025]['meta'].copy()
+meta_2025.update(count=1, dtype='uint8')
+
+with rasterio.open(r'/home/snabraham6/#TD2_GMQ710_aut25/vegetation_2025.tif', 'w', **meta_2025) as dst:
+    dst.write(classes[2025]['vegetation'].astype('uint8'), 1)
+
+# Carte eau
+with rasterio.open(r'/home/snabraham6/#TD2_GMQ710_aut25/eau_2025.tif', 'w', **meta_2025) as dst:
+    dst.write(classes[2025]['eau'].astype('uint8'), 1)
+
+# Carte bati
+with rasterio.open(r'/home/snabraham6/#TD2_GMQ710_aut25/bati_2025.tif', 'w', **meta_2025) as dst:
+    dst.write(classes[2025]['bati'].astype('uint8'), 1)
+
+print("\nTous les fichiers sont sauvegardes dans /home/snabraham6/#TD2_GMQ710_aut25/")
